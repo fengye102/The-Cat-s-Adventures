@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>像素猫咪历险记 - 平台跳跃</title>
+    <style>
+        :root {
+            --bg-color: #1a1a2e;
+            --accent-color: #0f3460;
+            --platform-color: #16213e;
+            --goal-color: #4ecca3;
+            /* 小猫的颜色定义 */
+            --cat-main: #f0f0f0; /* 主色：接近白色 */
+            --cat-stripe: #dcdcdc; /* 条纹/阴影 */
+            --cat-eye: #333;       /* 眼睛 */
+            --cat-ear: #ffb6c1;   /* 耳朵内侧 */
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            background-color: var(--bg-color);
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.8);
+            border-radius: 12px;
+            overflow: hidden;
+            border: 4px solid #0f3460;
+        }
+
+        canvas {
+            display: block;
+            /* 游戏背景稍微带一点赛博朋克渐变 */
+            background: linear-gradient(135deg, #16213e 0%, #1a1a2e 100%);
+        }
+
+        .ui-layer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        .level-indicator {
+            font-size: 28px;
+            font-weight: bold;
+            text-transform: uppercase;
+            letter-spacing: 3px;
+            color: #4ecca3;
+        }
+
+        .instructions {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 14px;
+            background: rgba(0,0,0,0.3);
+            padding: 5px 15px;
+            border-radius: 20px;
+        }
+
+        #win-screen {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            text-align: center;
+            background: rgba(10, 10, 26, 0.95);
+            padding: 50px;
+            border-radius: 20px;
+            border: 3px solid #4ecca3;
+            box-shadow: 0 0 30px rgba(78, 204, 163, 0.5);
+            z-index: 10;
+        }
+
+        #win-screen h1 {
+            color: #4ecca3;
+            font-size: 48px;
+            margin-top: 0;
+        }
+
+        button {
+            background: #e94560;
+            border: none;
+            color: white;
+            padding: 12px 28px;
+            font-size: 20px;
+            cursor: pointer;
+            border-radius: 8px;
+            margin-top: 20px;
+            transition: background 0.2s, transform 0.1s;
+        }
+
+        button:hover {
+            background: #ff5f7a;
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div class="ui-layer">
+            <div class="level-indicator">STAGE: <span id="level-num">1</span></div>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        <div id="win-screen">
+            <h1>喵！通关啦！</h1>
+            <p>你是一只厉害的小猫冒险家。</p>
+            <button onclick="resetGame()">再次挑战</button>
+        </div>
+        <div class="instructions">使用 WASD 或 方向键 移动 & 跳跃 🐾</div>
+    </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const levelDisplay = document.getElementById('level-num');
+const winScreen = document.getElementById('win-screen');
+
+canvas.width = 800;
+canvas.height = 500;
+
+// 防止图片绘制出现模糊（虽然我们是用代码画，但也保留这个好习惯）
+ctx.imageSmoothingEnabled = false;
+
+// 游戏状态
+let currentLevel = 0;
+const gravity = 0.6;
+const friction = 0.85; // 稍微增加一点摩擦，让停顿更灵敏
+
+const player = {
+    x: 50,
+    y: 400,
+    // 增加尺寸以容纳细节
+    width: 36, 
+    height: 32, 
+    velocityX: 0,
+    velocityY: 0,
+    speed: 5.5,
+    jumpForce: 12.5,
+    grounded: false,
+    facingRight: true, // 用于控制绘图方向
+    animTime: 0,       // 用于呼吸动画
+    blinkTimer: 0      // 用于眨眼动画
+};
+
+const keys = {};
+
+// 关卡设计 (保持不变)
+const levels = [
+    {
+        platforms: [
+            {x: 0, y: 480, w: 800, h: 20},
+            {x: 200, y: 380, w: 150, h: 20},
+            {x: 450, y: 300, w: 150, h: 20},
+            {x: 650, y: 220, w: 100, h: 20}
+        ],
+        goal: {x: 720, y: 170, w: 35, h: 35}
+    },
+    {
+        platforms: [
+            {x: 0, y: 480, w: 200, h: 20},
+            {x: 250, y: 400, w: 100, h: 20},
+            {x: 400, y: 320, w: 100, h: 20},
+            {x: 250, y: 240, w: 100, h: 20},
+            {x: 100, y: 160, w: 100, h: 20},
+            {x: 300, y: 100, w: 500, h: 20}
+        ],
+        goal: {x: 750, y: 50, w: 35, h: 35}
+    },
+    {
+        platforms: [
+            {x: 0, y: 480, w: 100, h: 20},
+            {x: 150, y: 400, w: 50, h: 20},
+            {x: 300, y: 350, w: 50, h: 20},
+            {x: 450, y: 300, w: 50, h: 20},
+            {x: 600, y: 250, w: 50, h: 20},
+            {x: 450, y: 180, w: 50, h: 20},
+            {x: 300, y: 120, w: 50, h: 20},
+            {x: 50, y: 120, w: 150, h: 20}
+        ],
+        goal: {x: 70, y: 70, w: 35, h: 35}
+    },
+    { // 终极关卡
+        platforms: [
+            {x: 0, y: 480, w: 50, h: 20},
+            {x: 120, y: 420, w: 30, h: 12},
+            {x: 250, y: 360, w: 30, h: 12},
+            {x: 380, y: 300, w: 30, h: 12},
+            {x: 510, y: 240, w: 30, h: 12},
+            {x: 640, y: 180, w: 30, h: 12},
+            {x: 750, y: 120, w: 50, h: 12},
+            {x: 600, y: 80, w: 30, h: 12},
+            {x: 450, y: 80, w: 30, h: 12},
+            {x: 300, y: 80, w: 30, h: 12},
+            {x: 50, y: 80, w: 80, h: 12}
+        ],
+        goal: {x: 60, y: 30, w: 35, h: 35}
+    }
+];
+
+// --- 核心绘制函数：绘制小猫 ---
+function drawCat(p) {
+    p.animTime += 0.1;
+    p.blinkTimer++;
+
+    const x = p.x;
+    // 添加一点点呼吸的上下起伏效果
+    const y = p.y + (Math.sin(p.animTime) * 0.5);
+    const w = p.width;
+    const h = p.height;
+
+    ctx.save();
+    
+    // 处理转向：如果面向左，则翻转画布
+    if (!p.facingRight) {
+        ctx.translate(x + w, y);
+        ctx.scale(-1, 1);
+        ctx.translate(-x, -y);
+    }
+
+    // 设置基本阴影，让猫咪浮现出来
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = 'rgba(0,0,0,0.3)';
+    ctx.fillStyle = '#f0f0f0'; // 猫咪主色
+
+    // 1. 身体 (主体矩形，稍微圆角)
+    drawRoundedRect(ctx, x + 4, y + 8, w - 8, h - 8, 5, true, false);
+
+    // 2. 头部
+    drawRoundedRect(ctx, x + 2, y + 2, w - 4, 18, 6, true, false);
+    
+    ctx.shadowBlur = 0; // 关闭阴影处理细节
+
+    // 3. 耳朵
+    ctx.fillStyle = '#f0f0f0'; // 外耳
+    // 左耳
+    ctx.beginPath();
+    ctx.moveTo(x + 5, y + 3);
+    ctx.lineTo(x + 5, y - 5);
+    ctx.lineTo(x + 15, y + 3);
+    ctx.fill();
+    // 右耳
+    ctx.beginPath();
+    ctx.moveTo(x + w - 5, y + 3);
+    ctx.lineTo(x + w - 5, y - 5);
+    ctx.lineTo(x + w - 15, y + 3);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffb6c1'; // 内耳 (粉色)
+    ctx.beginPath();
+    ctx.moveTo(x + 7, y + 2);
+    ctx.lineTo(x + 7, y - 2);
+    ctx.lineTo(x + 13, y + 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(x + w - 7, y + 2);
+    ctx.lineTo(x + w - 7, y - 2);
+    ctx.lineTo(x + w - 13, y + 2);
+    ctx.fill();
+
+    // 4. 面部细节
+    ctx.fillStyle = '#333'; // 眼睛颜色
+
+    // 眨眼逻辑
+    let eyeH = 4;
+    if (p.blinkTimer % 200 < 10) { // 每隔一会儿眨眼几帧
+        eyeH = 1;
+    }
+
+    // 眼睛 (总是看向前方，所以不随身体转向完全移动到边缘)
+    ctx.fillRect(x + 10, y + 8, 4, eyeH); 
+    ctx.fillRect(x + 22, y + 8, 4, eyeH);
+
+    // 鼻子
+    ctx.fillStyle = '#ffb6c1';
+    ctx.fillRect(x + 17, y + 13, 2, 2);
+
+    // 胡须
+    ctx.strokeStyle = '#ccc';
+    ctx.lineWidth = 1;
+    // 左边
+    ctx.beginPath(); ctx.moveTo(x + 8, y + 14); ctx.lineTo(x - 2, y + 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 8, y + 16); ctx.lineTo(x - 2, y + 18); ctx.stroke();
+    // 右边
+    ctx.beginPath(); ctx.moveTo(x + 28, y + 14); ctx.lineTo(x + w + 2, y + 12); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x + 28, y + 16); ctx.lineTo(x + w + 2, y + 18); ctx.stroke();
+
+    // 5. 肉垫/脚 (静止时)
+    ctx.fillStyle = '#dcdcdc';
+    ctx.fillRect(x + 6, y + h - 3, 6, 4);
+    ctx.fillRect(x + w - 12, y + h - 3, 6, 4);
+
+    ctx.restore();
+}
+
+// 辅助函数：画圆角矩形
+function drawRoundedRect(ctx, x, y, width, height, radius, fill, stroke) {
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + width - radius, y);
+    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+    ctx.lineTo(x + width, y + height - radius);
+    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+    ctx.lineTo(x + radius, y + height);
+    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+    if (fill) ctx.fill();
+    if (stroke) ctx.stroke();
+}
+
+// --- 游戏逻辑 (大部分保持，微调了转向) ---
+
+function update() {
+    // 左右移动 & 确定朝向
+    if (keys['ArrowRight'] || keys['KeyD']) {
+        if (player.velocityX < player.speed) player.velocityX++;
+        player.facingRight = true;
+    }
+    if (keys['ArrowLeft'] || keys['KeyA']) {
+        if (player.velocityX > -player.speed) player.velocityX--;
+        player.facingRight = false;
+    }
+
+    // 跳跃
+    if ((keys['ArrowUp'] || keys['KeyW'] || keys['Space']) && player.grounded) {
+        player.velocityY = -player.jumpForce;
+        player.grounded = false;
+    }
+
+    // 应用物理
+    player.velocityX *= friction;
+    player.velocityY += gravity;
+    player.grounded = false;
+
+    // 碰撞检测
+    const level = levels[currentLevel];
+    
+    level.platforms.forEach(plat => {
+        if (player.x < plat.x + plat.w &&
+            player.x + player.width > plat.x &&
+            player.y < plat.y + plat.h &&
+            player.y + player.height > plat.y) {
+            
+            // 从上方落下
+            if (player.velocityY > 0 && player.y + player.height - player.velocityY <= plat.y) {
+                player.grounded = true;
+                player.velocityY = 0;
+                player.y = plat.y - player.height;
+            } 
+            // 从下方撞击
+            else if (player.velocityY < 0 && player.y - player.velocityY >= plat.y + plat.h) {
+                player.velocityY = 0;
+                player.y = plat.y + plat.h;
+            }
+            // 侧面碰撞
+            else if (player.x + player.width - player.velocityX <= plat.x) {
+                player.velocityX = 0;
+                player.x = plat.x - player.width;
+            }
+            else if (player.x - player.velocityX >= plat.x + plat.w) {
+                player.velocityX = 0;
+                player.x = plat.x + plat.w;
+            }
+        }
+    });
+
+    player.x += player.velocityX;
+    player.y += player.velocityY;
+
+    // 目标检测 (毛线球？)
+    const g = level.goal;
+    if (player.x < g.x + g.w && player.x + player.width > g.x &&
+        player.y < g.y + g.h && player.y + player.height > g.y) {
+        nextLevel();
+    }
+
+    // 掉落重置
+    if (player.y > canvas.height) {
+        resetLevel();
+    }
+
+    // 边界限制
+    if (player.x < 0) player.x = 0;
+    if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
+}
+
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const level = levels[currentLevel];
+
+    // 画平台 (风格微调，使其更像金属板)
+    ctx.fillStyle = '#16213e';
+    ctx.strokeStyle = '#0f3460';
+    ctx.lineWidth = 2;
+    level.platforms.forEach(plat => {
+        ctx.fillRect(plat.x, plat.y, plat.w, plat.h);
+        ctx.strokeRect(plat.x, plat.y, plat.w, plat.h);
+    });
+
+    // 画目标 (终点：发光的薄荷色方块，想象成终点传送门)
+    ctx.fillStyle = '#4ecca3';
+    ctx.shadowBlur = 20;
+    ctx.shadowColor = '#4ecca3';
+    drawRoundedRect(ctx, level.goal.x, level.goal.y, level.goal.w, level.goal.h, 8, true, false);
+    ctx.shadowBlur = 0; // 重置阴影
+
+    // --- 画小猫 ---
+    drawCat(player);
+}
+
+function nextLevel() {
+    currentLevel++;
+    if (currentLevel >= levels.length) {
+        winScreen.style.display = 'block';
+        // 游戏暂停，不重置 currentLevel，直到点击按钮
+    } else {
+        levelDisplay.innerText = currentLevel + 1;
+        resetLevel();
+    }
+}
+
+function resetLevel() {
+    player.x = 50;
+    player.y = 400;
+    player.velocityX = 0;
+    player.velocityY = 0;
+}
+
+function resetGame() {
+    currentLevel = 0;
+    levelDisplay.innerText = 1;
+    winScreen.style.display = 'none';
+    resetLevel();
+}
+
+function loop() {
+    // 如果赢了屏幕显示，则停止更新游戏逻辑
+    if (winScreen.style.display !== 'block') {
+        update();
+        draw();
+    }
+    requestAnimationFrame(loop);
+}
+
+// 监听按键
+window.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    // 防止空格键滚动页面
+    if(['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].indexOf(e.code) > -1) {
+        e.preventDefault();
+    }
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+
+// 启动游戏
+loop();
+</script>
+</body>
+</html>
